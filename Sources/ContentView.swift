@@ -204,34 +204,65 @@ struct BusinessesTabView: View {
 
     var body: some View {
         NavigationStack {
-            List(engine.businesses) { biz in
-                HStack(spacing: 12) {
-                    Image(systemName: biz.icon)
-                        .font(.title2)
-                        .frame(width: 34)
-                        .foregroundStyle(.blue)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(biz.name) (\(biz.owned))")
-                            .font(.headline)
-                        Text("+\(fmt(biz.baseIncomePerSec))/s • Upkeep -\(fmt(biz.baseUpkeepPerSec))/s")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+            List {
+                Section("C-Suite Executives") {
+                    ForEach(engine.executives) { exec in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(exec.role) • \(exec.name)")
+                                    .font(.headline)
+                                Text("\(exec.effectSummary) • Salary -\(fmt(exec.salaryPerSec))/s")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if exec.hired {
+                                Text("HIRED").font(.caption.bold()).foregroundStyle(.green)
+                            } else {
+                                Button(fmt(exec.hireCost)) { engine.hireExecutive(id: exec.id) }
+                                    .buttonStyle(.bordered)
+                                    .font(.caption.bold())
+                                    .disabled(engine.balance < exec.hireCost)
+                            }
+                        }
                     }
-
-                    Spacer()
-
-                    Button(fmt(biz.currentCost)) {
-                        engine.buyBusiness(id: biz.id)
-                    }
-                    .buttonStyle(.bordered)
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                    .disabled(engine.balance < biz.currentCost)
                 }
-                .padding(.vertical, 4)
+
+                Section("8 Core Verticals & Supply Chain") {
+                    ForEach(engine.businesses) { biz in
+                        let integrated = engine.isIntegrated(biz.vertical)
+                        HStack(spacing: 12) {
+                            Image(systemName: biz.icon)
+                                .font(.title2)
+                                .frame(width: 32)
+                                .foregroundStyle(.blue)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(biz.name) (\(biz.owned))")
+                                    .font(.headline)
+                                Text("\(biz.vertical.rawValue) • +\(fmt(biz.baseIncomePerSec))/s")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                if let dep = biz.vertical.upstreamDependency {
+                                    Text(integrated ? "✓ Integrated w/ \(dep.rawValue)" : "⚠ Needs \(dep.rawValue) (+35% upkeep)")
+                                        .font(.caption2)
+                                        .foregroundStyle(integrated ? .green : .orange)
+                                }
+                            }
+
+                            Spacer()
+
+                            Button(fmt(biz.currentCost)) { engine.buyBusiness(id: biz.id) }
+                                .buttonStyle(.bordered)
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .disabled(engine.balance < biz.currentCost)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
             }
-            .navigationTitle("Empires")
+            .navigationTitle("Empires & C-Suite")
         }
     }
 }

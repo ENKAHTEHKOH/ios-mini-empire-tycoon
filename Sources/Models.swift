@@ -101,6 +101,7 @@ struct Business: Identifiable, Codable {
     let id: String
     let name: String
     let icon: String
+    let vertical: BusinessVertical
     let baseCost: Double
     let baseIncomePerSec: Double
     let baseUpkeepPerSec: Double
@@ -156,4 +157,5 @@ struct SaveState: Codable {
     var marketAssets: [MarketAsset]
     var luxuryAssets: [LuxuryAsset]
     var lastSavedAt: Date
+    var executives: [Executive]
 }

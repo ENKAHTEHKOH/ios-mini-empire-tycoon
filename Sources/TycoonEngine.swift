@@ -15,15 +15,9 @@ final class TycoonEngine: ObservableObject {
     @Published var newsFeed: [NewsItem] = [
         NewsItem(headline: "Markets open steady. Corporate credit lines active.")
     ]
+    @Published var executives: [Executive] = VerticalCatalog.starterExecutives
 
-    @Published var businesses: [Business] = [
-        Business(id: "coffee", name: "Coffee Cart", icon: "cup.and.saucer.fill", baseCost: 25, baseIncomePerSec: 3.5, baseUpkeepPerSec: 0.9, costMultiplier: 1.24),
-        Business(id: "laundromat", name: "Laundromat", icon: "washer.fill", baseCost: 250, baseIncomePerSec: 25, baseUpkeepPerSec: 7.0, costMultiplier: 1.27),
-        Business(id: "dealership", name: "Car Dealership", icon: "car.fill", baseCost: 2_000, baseIncomePerSec: 175, baseUpkeepPerSec: 55, costMultiplier: 1.30),
-        Business(id: "bank", name: "Micro Bank", icon: "building.columns.fill", baseCost: 18_000, baseIncomePerSec: 1_350, baseUpkeepPerSec: 440, costMultiplier: 1.33),
-        Business(id: "airline", name: "Regional Airline", icon: "airplane", baseCost: 150_000, baseIncomePerSec: 10_500, baseUpkeepPerSec: 3_800, costMultiplier: 1.35),
-        Business(id: "holding", name: "Holding Company", icon: "globe.americas.fill", baseCost: 1_200_000, baseIncomePerSec: 82_000, baseUpkeepPerSec: 29_000, costMultiplier: 1.38)
-    ]
+    @Published var businesses: [Business] = VerticalCatalog.starterBusinesses
 
     @Published var marketAssets: [MarketAsset] = [
         MarketAsset(id: "pine", ticker: "PINE", name: "Pineapple Corp", isCrypto: false, price: 145, volatility: 0.025, priceHistory: [142, 143, 145]),
@@ -41,23 +35,24 @@ final class TycoonEngine: ObservableObject {
         LuxuryAsset(id: "island1", name: "Private Island", category: "Endgame", icon: "sun.horizon.fill", cost: 25_000_000)
     ]
 
-    private let saveKey = "mini_empire_tycoon_p1_save"
+    private let saveKey = "mini_empire_tycoon_p2_save"
     private var lastTick: Date = Date()
     private var tickCount: Int = 0
     private var loopCancellable: AnyCancellable?
 
     // MARK: - Computed Financials
     var grossIncomePerSec: Double {
-        businesses.reduce(0) { $0 + $1.grossIncomePerSec } * macroPhase.demandMultiplier
+        businesses.reduce(0) { $0 + $1.grossIncomePerSec } * macroPhase.demandMultiplier * (1.0 + totalDemandBonus)
     }
 
     var totalUpkeepPerSec: Double {
-        businesses.reduce(0) { $0 + $1.upkeepPerSec } * macroPhase.upkeepMultiplier
+        businesses.reduce(0) { $0 + effectiveUpkeep(for: $1) } + totalExecutiveSalariesPerSec
     }
 
     /// Scaled game-time loan interest per second (APR mapped to rapid sim time)
     var loanInterestPerSec: Double {
-        loanPrincipal * (macroPhase.baseLoanRateAPR / 120.0)
+        let effAPR = max(0.02, macroPhase.baseLoanRateAPR - totalLoanRateDiscount)
+        return loanPrincipal * (effAPR / 120.0)
     }
 
     var netIncomePerSec: Double {
@@ -349,4 +344,46 @@ final class TycoonEngine: ObservableObject {
         }
         for i in luxuryAssets.indices { luxuryAssets[i].owned = false }
     }
+
+    // MARK: - Supply Chain DAG Evaluation
+func isIntegrated(_ vertical: BusinessVertical) -> Bool {
+    guard let upstream = vertical.upstreamDependency else { return true }
+    return businesses.contains { $0.vertical == upstream && $0.owned > 0 }
+}
+
+func effectiveUpkeep(for biz: Business) -> Double {
+    let base = biz.upkeepPerSec * macroPhase.upkeepMultiplier
+    // +35% third-party supplier markup if upstream vertical is NOT owned
+    let supplyPenalty = isIntegrated(biz.vertical) ? 1.0 : 1.35
+    let execDiscount = max(0.5, 1.0 - totalUpkeepDiscount)
+    return base * supplyPenalty * execDiscount
+}
+
+// MARK: - Executive Modifier Rollups
+var totalDemandBonus: Double {
+    executives.filter(\.hired).reduce(0) { $0 + $1.demandBonus }
+}
+var totalUpkeepDiscount: Double {
+    executives.filter(\.hired).reduce(0) { $0 + $1.upkeepDiscount }
+}
+var totalLoanRateDiscount: Double {
+    executives.filter(\.hired).reduce(0) { $0 + $1.loanRateDiscount }
+}
+var totalExecutiveSalariesPerSec: Double {
+    executives.filter(\.hired).reduce(0) { $0 + $1.salaryPerSec }
+}
+
+func hireExecutive(id: String) {
+    guard let i = executives.firstIndex(where: { $0.id == id }),
+          !executives[i].hired,
+          balance >= executives[i].hireCost else {
+        Haptics.error()
+        return
+    }
+    balance -= executives[i].hireCost
+    executives[i].hired = true
+    postNews("HIRED \(executives[i].role): \(executives[i].effectSummary)")
+    Haptics.success()
+    saveState()
+}
 }
