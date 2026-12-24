@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 
 struct ContentView: View {
     @EnvironmentObject private var engine: TycoonEngine
@@ -88,6 +89,49 @@ struct HQTabView: View {
                     .frame(maxWidth: .infinity)
                     .padding()
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+
+                    // Asset Allocation Telemetry (SwiftUI Charts)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("ASSET ALLOCATION")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+
+                        let data: [(String, Double, Color)] = [
+                            ("Cash", max(0, engine.balance), .green),
+                            ("Markets", engine.portfolioValue, .blue),
+                            ("Vault", engine.luxuryValue, .yellow)
+                        ].filter { $0.1 > 0 }
+
+                        if data.isEmpty {
+                            Text("No assets allocated yet.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Chart(data, id: \.0) { item in
+                                SectorMark(
+                                    angle: .value("Value", item.1),
+                                    innerRadius: .ratio(0.6),
+                                    angularInset: 1.5
+                                )
+                                .foregroundStyle(item.2)
+                                .cornerRadius(4)
+                            }
+                            .frame(height: 150)
+
+                            HStack(spacing: 16) {
+                                ForEach(data, id: \.0) { item in
+                                    HStack(spacing: 4) {
+                                        Circle().fill(item.2).frame(width: 8, height: 8)
+                                        Text("\(item.0): \(fmt(item.1))")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding()
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
 
                     // Macro Economy Cycle FSM Card
                     HStack {

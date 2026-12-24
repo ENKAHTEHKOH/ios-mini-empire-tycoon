@@ -278,6 +278,10 @@ final class TycoonEngine: ObservableObject {
                 if self.tickCount % 360 == 0 {
                     self.shiftMacroCycle()
                 }
+                // Every ~45s (180 ticks): Random Operational Shock
+                if self.tickCount % 180 == 0 && self.netWorth > 5_000 {
+                    self.triggerOperationalShock()
+                }
             }
     }
 
@@ -340,6 +344,20 @@ final class TycoonEngine: ObservableObject {
         if newsFeed.count > 8 {
             newsFeed.removeLast()
         }
+    }
+
+    private func triggerOperationalShock() {
+        guard let shock = Phase4Catalog.shocks.randomElement() else { return }
+        let delta = (max(0, balance) * shock.cashImpactPct) + (shock.isPositive ? shock.flatCost : -shock.flatCost)
+        balance += delta
+        if delta > 0 {
+            ledger.quarterlyRevenue += delta
+        } else {
+            ledger.quarterlyUpkeep += abs(delta)
+        }
+        postNews("SHOCK [\(shock.title)]: \(shock.description) (\(fmtSigned(delta)))")
+        if shock.isPositive { Haptics.success() } else { Haptics.error() }
+        saveState()
     }
 
     // MARK: - Persistence
