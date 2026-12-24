@@ -15,9 +15,9 @@ final class TycoonEngine: ObservableObject {
     @Published var newsFeed: [NewsItem] = [
         NewsItem(headline: "Markets open steady. Corporate credit lines active.")
     ]
-    @Published var executives: [Executive] = VerticalCatalog.starterExecutives
 
     @Published var businesses: [Business] = VerticalCatalog.starterBusinesses
+    @Published var executives: [Executive] = VerticalCatalog.starterExecutives
 
     @Published var marketAssets: [MarketAsset] = [
         MarketAsset(id: "pine", ticker: "PINE", name: "Pineapple Corp", isCrypto: false, price: 145, volatility: 0.025, priceHistory: [142, 143, 145]),
@@ -40,6 +40,36 @@ final class TycoonEngine: ObservableObject {
     private var tickCount: Int = 0
     private var loopCancellable: AnyCancellable?
 
+    // MARK: - Supply Chain DAG Evaluation
+    func isIntegrated(_ vertical: BusinessVertical) -> Bool {
+        guard let upstream = vertical.upstreamDependency else { return true }
+        return businesses.contains { $0.vertical == upstream && $0.owned > 0 }
+    }
+
+    func effectiveUpkeep(for biz: Business) -> Double {
+        let base = biz.upkeepPerSec * macroPhase.upkeepMultiplier
+        let supplyPenalty = isIntegrated(biz.vertical) ? 1.0 : 1.35
+        let execDiscount = max(0.5, 1.0 - totalUpkeepDiscount)
+        return base * supplyPenalty * execDiscount
+    }
+
+    // MARK: - Executive Modifier Rollups
+    var totalDemandBonus: Double {
+        executives.filter(\.hired).reduce(0) { $0 + $1.demandBonus }
+    }
+
+    var totalUpkeepDiscount: Double {
+        executives.filter(\.hired).reduce(0) { $0 + $1.upkeepDiscount }
+    }
+
+    var totalLoanRateDiscount: Double {
+        executives.filter(\.hired).reduce(0) { $0 + $1.loanRateDiscount }
+    }
+
+    var totalExecutiveSalariesPerSec: Double {
+        executives.filter(\.hired).reduce(0) { $0 + $1.salaryPerSec }
+    }
+
     // MARK: - Computed Financials
     var grossIncomePerSec: Double {
         businesses.reduce(0) { $0 + $1.grossIncomePerSec } * macroPhase.demandMultiplier * (1.0 + totalDemandBonus)
@@ -49,7 +79,6 @@ final class TycoonEngine: ObservableObject {
         businesses.reduce(0) { $0 + effectiveUpkeep(for: $1) } + totalExecutiveSalariesPerSec
     }
 
-    /// Scaled game-time loan interest per second (APR mapped to rapid sim time)
     var loanInterestPerSec: Double {
         let effAPR = max(0.02, macroPhase.baseLoanRateAPR - totalLoanRateDiscount)
         return loanPrincipal * (effAPR / 120.0)
@@ -128,6 +157,20 @@ final class TycoonEngine: ObservableObject {
         loanPrincipal -= pay
         balance -= pay
         postNews("Repaid \(fmt(pay)) of corporate debt.")
+        Haptics.success()
+        saveState()
+    }
+
+    func hireExecutive(id: String) {
+        guard let i = executives.firstIndex(where: { $0.id == id }),
+              !executives[i].hired,
+              balance >= executives[i].hireCost else {
+            Haptics.error()
+            return
+        }
+        balance -= executives[i].hireCost
+        executives[i].hired = true
+        postNews("HIRED \(executives[i].role): \(executives[i].effectSummary)")
         Haptics.success()
         saveState()
     }
@@ -225,17 +268,12 @@ final class TycoonEngine: ObservableObject {
                 // 3. Periodic System Ticks
                 self.tickCount += 1
 
-                // Every 2s (8 ticks): Market random walk
                 if self.tickCount % 8 == 0 {
                     self.tickMarkets()
                 }
-
-                // Every 60s (240 ticks): Quarterly Tax Filing
                 if self.tickCount % 240 == 0 {
                     self.settleQuarterAndTax()
                 }
-
-                // Every 90s (360 ticks): Possible Macro Phase shift
                 if self.tickCount % 360 == 0 {
                     self.shiftMacroCycle()
                 }
@@ -296,7 +334,8 @@ final class TycoonEngine: ObservableObject {
             businesses: businesses,
             marketAssets: marketAssets,
             luxuryAssets: luxuryAssets,
-            lastSavedAt: Date()
+            lastSavedAt: Date(),
+            executives: executives
         )
         if let data = try? JSONEncoder().encode(state) {
             UserDefaults.standard.set(data, forKey: saveKey)
@@ -314,6 +353,7 @@ final class TycoonEngine: ObservableObject {
         ledger = state.ledger
         newsFeed = state.newsFeed
         businesses = state.businesses
+        executives = state.executives
         marketAssets = state.marketAssets
         luxuryAssets = state.luxuryAssets
 
@@ -338,52 +378,11 @@ final class TycoonEngine: ObservableObject {
         offlineEarningsBanner = 0
         isBankrupt = false
         for i in businesses.indices { businesses[i].owned = 0 }
+        for i in executives.indices { executives[i].hired = false }
         for i in marketAssets.indices {
             marketAssets[i].sharesOwned = 0
             marketAssets[i].averageCost = 0
         }
         for i in luxuryAssets.indices { luxuryAssets[i].owned = false }
     }
-
-    // MARK: - Supply Chain DAG Evaluation
-func isIntegrated(_ vertical: BusinessVertical) -> Bool {
-    guard let upstream = vertical.upstreamDependency else { return true }
-    return businesses.contains { $0.vertical == upstream && $0.owned > 0 }
-}
-
-func effectiveUpkeep(for biz: Business) -> Double {
-    let base = biz.upkeepPerSec * macroPhase.upkeepMultiplier
-    // +35% third-party supplier markup if upstream vertical is NOT owned
-    let supplyPenalty = isIntegrated(biz.vertical) ? 1.0 : 1.35
-    let execDiscount = max(0.5, 1.0 - totalUpkeepDiscount)
-    return base * supplyPenalty * execDiscount
-}
-
-// MARK: - Executive Modifier Rollups
-var totalDemandBonus: Double {
-    executives.filter(\.hired).reduce(0) { $0 + $1.demandBonus }
-}
-var totalUpkeepDiscount: Double {
-    executives.filter(\.hired).reduce(0) { $0 + $1.upkeepDiscount }
-}
-var totalLoanRateDiscount: Double {
-    executives.filter(\.hired).reduce(0) { $0 + $1.loanRateDiscount }
-}
-var totalExecutiveSalariesPerSec: Double {
-    executives.filter(\.hired).reduce(0) { $0 + $1.salaryPerSec }
-}
-
-func hireExecutive(id: String) {
-    guard let i = executives.firstIndex(where: { $0.id == id }),
-          !executives[i].hired,
-          balance >= executives[i].hireCost else {
-        Haptics.error()
-        return
-    }
-    balance -= executives[i].hireCost
-    executives[i].hired = true
-    postNews("HIRED \(executives[i].role): \(executives[i].effectSummary)")
-    Haptics.success()
-    saveState()
-}
 }
