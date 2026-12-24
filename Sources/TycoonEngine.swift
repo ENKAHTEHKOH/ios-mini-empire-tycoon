@@ -18,14 +18,8 @@ final class TycoonEngine: ObservableObject {
 
     @Published var businesses: [Business] = VerticalCatalog.starterBusinesses
     @Published var executives: [Executive] = VerticalCatalog.starterExecutives
-
-    @Published var marketAssets: [MarketAsset] = [
-        MarketAsset(id: "pine", ticker: "PINE", name: "Pineapple Corp", isCrypto: false, price: 145, volatility: 0.025, priceHistory: [142, 143, 145]),
-        MarketAsset(id: "mykr", ticker: "MYKR", name: "Mykrosofft", isCrypto: false, price: 320, volatility: 0.02, priceHistory: [315, 318, 320]),
-        MarketAsset(id: "solv", ticker: "SOLV", name: "Solvay Energy", isCrypto: false, price: 78, volatility: 0.035, priceHistory: [76, 77, 78]),
-        MarketAsset(id: "btcx", ticker: "BTCX", name: "BitCoinX", isCrypto: true, price: 62_000, volatility: 0.07, priceHistory: [60_500, 61_200, 62_000]),
-        MarketAsset(id: "ethx", ticker: "ETHX", name: "EtherX", isCrypto: true, price: 3_100, volatility: 0.085, priceHistory: [2_980, 3_050, 3_100])
-    ]
+    @Published var marketAssets: [MarketAsset] = Phase3Catalog.expandedMarkets
+    @Published var rivals: [RivalCorporation] = Phase3Catalog.starterRivals
 
     @Published var luxuryAssets: [LuxuryAsset] = [
         LuxuryAsset(id: "car1", name: "Classic Coupe", category: "Garage", icon: "car.side.fill", cost: 45_000),
@@ -35,7 +29,7 @@ final class TycoonEngine: ObservableObject {
         LuxuryAsset(id: "island1", name: "Private Island", category: "Endgame", icon: "sun.horizon.fill", cost: 25_000_000)
     ]
 
-    private let saveKey = "mini_empire_tycoon_p2_save"
+    private let saveKey = "mini_empire_tycoon_p3_save"
     private var lastTick: Date = Date()
     private var tickCount: Int = 0
     private var loopCancellable: AnyCancellable?
@@ -70,7 +64,7 @@ final class TycoonEngine: ObservableObject {
         executives.filter(\.hired).reduce(0) { $0 + $1.salaryPerSec }
     }
 
-    // MARK: - Computed Financials
+    // MARK: - Computed Financials & Valuation Tier
     var grossIncomePerSec: Double {
         businesses.reduce(0) { $0 + $1.grossIncomePerSec } * macroPhase.demandMultiplier * (1.0 + totalDemandBonus)
     }
@@ -108,13 +102,17 @@ final class TycoonEngine: ObservableObject {
         balance + portfolioValue + luxuryValue - loanPrincipal
     }
 
+    var valuationTier: ValuationTier {
+        ValuationTier.tier(for: netWorth)
+    }
+
     var debtToEquityRatio: Double {
         guard equity > 0 else { return loanPrincipal > 0 ? 99.9 : 0 }
         return loanPrincipal / equity
     }
 
     var maxCreditLine: Double {
-        max(5_000, totalAssets * 1.5)
+        max(5_000, totalAssets * valuationTier.creditMultiplier)
     }
 
     var availableCredit: Double {
@@ -271,6 +269,9 @@ final class TycoonEngine: ObservableObject {
                 if self.tickCount % 8 == 0 {
                     self.tickMarkets()
                 }
+                if self.tickCount % 40 == 0 {
+                    self.tickRivals()
+                }
                 if self.tickCount % 240 == 0 {
                     self.settleQuarterAndTax()
                 }
@@ -290,6 +291,26 @@ final class TycoonEngine: ObservableObject {
             marketAssets[i].priceHistory.append(newPrice)
             if marketAssets[i].priceHistory.count > 20 {
                 marketAssets[i].priceHistory.removeFirst()
+            }
+        }
+    }
+
+    private func tickRivals() {
+        for i in rivals.indices {
+            let growth = (macroPhase == .recession ? -0.01 : 0.025) * macroPhase.demandMultiplier
+            rivals[i].valuation = max(50_000, rivals[i].valuation * (1.0 + growth))
+
+            if Double.random(in: 0...1) < rivals[i].aggression * 0.25 {
+                let actions = [
+                    "Bidding on commercial land",
+                    "Issuing corporate bonds",
+                    "Launching rival product line",
+                    "Undercutting sector prices"
+                ]
+                if let action = actions.randomElement() {
+                    rivals[i].lastAction = action
+                    postNews("RIVAL [\(rivals[i].name)]: \(action).")
+                }
             }
         }
     }
@@ -335,7 +356,8 @@ final class TycoonEngine: ObservableObject {
             marketAssets: marketAssets,
             luxuryAssets: luxuryAssets,
             lastSavedAt: Date(),
-            executives: executives
+            executives: executives,
+            rivals: rivals
         )
         if let data = try? JSONEncoder().encode(state) {
             UserDefaults.standard.set(data, forKey: saveKey)
@@ -356,6 +378,7 @@ final class TycoonEngine: ObservableObject {
         executives = state.executives
         marketAssets = state.marketAssets
         luxuryAssets = state.luxuryAssets
+        rivals = state.rivals
 
         let elapsed = Date().timeIntervalSince(state.lastSavedAt)
         if elapsed > 3 && netIncomePerSec != 0 {
@@ -379,10 +402,8 @@ final class TycoonEngine: ObservableObject {
         isBankrupt = false
         for i in businesses.indices { businesses[i].owned = 0 }
         for i in executives.indices { executives[i].hired = false }
-        for i in marketAssets.indices {
-            marketAssets[i].sharesOwned = 0
-            marketAssets[i].averageCost = 0
-        }
+        rivals = Phase3Catalog.starterRivals
+        marketAssets = Phase3Catalog.expandedMarkets
         for i in luxuryAssets.indices { luxuryAssets[i].owned = false }
     }
 }

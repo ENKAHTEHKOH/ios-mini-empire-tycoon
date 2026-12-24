@@ -158,4 +158,5 @@ struct SaveState: Codable {
     var luxuryAssets: [LuxuryAsset]
     var lastSavedAt: Date
     var executives: [Executive]
+    var rivals: [RivalCorporation]
 }

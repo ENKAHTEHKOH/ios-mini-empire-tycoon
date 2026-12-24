@@ -325,31 +325,60 @@ struct VaultTabView: View {
 
     var body: some View {
         NavigationStack {
-            List(engine.luxuryAssets) { item in
-                HStack(spacing: 12) {
-                    Image(systemName: item.icon)
-                        .font(.title2)
-                        .frame(width: 34)
-                        .foregroundStyle(item.owned ? .yellow : .secondary)
+            List {
+                Section("Corporate Standing") {
+                    LabeledContent("Valuation Tier", value: engine.valuationTier.rawValue)
+                        .font(.headline)
+                    LabeledContent("Credit Multiplier", value: "\(engine.valuationTier.creditMultiplier)x Assets")
+                    LabeledContent("Total Net Worth", value: fmt(engine.netWorth))
+                }
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.name).font(.headline)
-                        Text(item.category).font(.caption).foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-
-                    if item.owned {
-                        Text("OWNED").font(.caption.bold()).foregroundStyle(.green)
-                    } else {
-                        Button(fmt(item.cost)) { engine.buyLuxuryAsset(id: item.id) }
-                            .buttonStyle(.bordered)
-                            .disabled(engine.balance < item.cost)
+                Section("AI Rival Corporations") {
+                    ForEach(engine.rivals) { rival in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(rival.name).font(.headline)
+                                Spacer()
+                                Text(fmt(rival.valuation))
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(rival.valuation > engine.netWorth ? .red : .green)
+                            }
+                            Text("\(rival.sector) • \(rival.lastAction)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 2)
                     }
                 }
-                .padding(.vertical, 4)
+
+                Section("Luxury Vault & Collectibles") {
+                    ForEach(engine.luxuryAssets) { item in
+                        HStack(spacing: 12) {
+                            Image(systemName: item.icon)
+                                .font(.title2)
+                                .frame(width: 34)
+                                .foregroundStyle(item.owned ? .yellow : .secondary)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name).font(.headline)
+                                Text(item.category).font(.caption).foregroundStyle(.secondary)
+                            }
+
+                            Spacer()
+
+                            if item.owned {
+                                Text("OWNED").font(.caption.bold()).foregroundStyle(.green)
+                            } else {
+                                Button(fmt(item.cost)) { engine.buyLuxuryAsset(id: item.id) }
+                                    .buttonStyle(.bordered)
+                                    .disabled(engine.balance < item.cost)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
             }
-            .navigationTitle("Vault & Assets")
+            .navigationTitle("Standing & Vault")
         }
     }
 }
