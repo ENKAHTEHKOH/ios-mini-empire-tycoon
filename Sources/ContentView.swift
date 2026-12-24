@@ -21,14 +21,29 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Tab 1: HQ Dashboard
+// MARK: - Tab 1: Executive HQ Dashboard
 struct HQTabView: View {
     @EnvironmentObject private var engine: TycoonEngine
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: 14) {
+                    // Live News Ticker
+                    if let latest = engine.newsFeed.first {
+                        HStack(spacing: 8) {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .foregroundStyle(.red)
+                            Text(latest.headline)
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    }
+
                     if engine.offlineEarningsBanner != 0 {
                         Button { engine.dismissOfflineBanner() } label: {
                             Text("Offline P&L: \(fmtSigned(engine.offlineEarningsBanner))  ✕")
@@ -39,82 +54,128 @@ struct HQTabView: View {
                         }
                     }
 
-                    // Cash & Net Worth Card
-                    VStack(spacing: 8) {
-                        Text("LIQUID CASH")
+                    // Liquid Cash & Net Worth Card
+                    VStack(spacing: 6) {
+                        Text("NET WORTH")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.secondary)
-                        Text(fmt(engine.balance))
-                            .font(.system(size: 40, weight: .bold, design: .rounded))
+                        Text(fmt(engine.netWorth))
+                            .font(.system(size: 38, weight: .bold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(engine.balance < 0 ? .red : .primary)
-
-                        Text("Net Worth: \(fmt(engine.netWorth))")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(engine.netWorth < 0 ? .red : .primary)
 
                         HStack(spacing: 16) {
-                            Text("Gross +\(fmt(engine.grossIncomePerSec))/s")
-                                .foregroundStyle(.green)
-                            Text("Upkeep -\(fmt(engine.totalUpkeepPerSec))/s")
-                                .foregroundStyle(.orange)
+                            Text("Cash: \(fmt(engine.balance))")
+                            Text("Debt: \(fmt(engine.loanPrincipal))")
+                                .foregroundStyle(engine.loanPrincipal > 0 ? .orange : .secondary)
                         }
                         .font(.caption.monospacedDigit())
 
-                        Text("Net: \(fmtSigned(engine.netIncomePerSec))/s")
-                            .font(.headline.monospacedDigit())
-                            .foregroundStyle(engine.netIncomePerSec >= 0 ? .green : .red)
+                        HStack(spacing: 12) {
+                            Text("+\(fmt(engine.grossIncomePerSec))/s").foregroundStyle(.green)
+                            Text("-\(fmt(engine.totalUpkeepPerSec + engine.loanInterestPerSec))/s").foregroundStyle(.orange)
+                            Text("D/E: \(String(format: "%.2f", engine.debtToEquityRatio))x").foregroundStyle(.secondary)
+                        }
+                        .font(.caption2.monospacedDigit())
 
                         if engine.isBankrupt {
-                            Label("INSOLVENCY WARNING — SELL ASSETS OR TAP!", systemImage: "exclamationmark.triangle.fill")
+                            Label("INSOLVENCY ALERT", systemImage: "exclamationmark.triangle.fill")
                                 .font(.caption.bold())
                                 .foregroundStyle(.red)
-                                .padding(.top, 4)
+                                .padding(.top, 2)
                         }
                     }
                     .frame(maxWidth: .infinity)
                     .padding()
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
 
-                    // Macro Economy Status
+                    // Macro Economy Cycle FSM Card
                     HStack {
-                        Label(engine.marketEventText, systemImage: "waveform.path.ecg")
-                            .font(.subheadline.weight(.semibold))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("MACRO CYCLE: \(engine.macroPhase.rawValue.uppercased())")
+                                .font(.caption.bold())
+                                .foregroundStyle(macroColor(engine.macroPhase))
+                            Text(engine.macroPhase.summary)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer()
-                        Text("\(Int(engine.marketEventMultiplier * 100))% Rev")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                        Text("\(Int(engine.macroPhase.baseLoanRateAPR * 100))% APR")
+                            .font(.caption.bold().monospacedDigit())
                     }
                     .padding()
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
 
                     // Active Tap + Fatigue Meter
-                    VStack(spacing: 10) {
+                    VStack(spacing: 8) {
                         Button {
                             engine.tapToEarn()
                         } label: {
-                            Label("Work / Tap (+\(fmt(engine.tapPower * engine.efficiency)))", systemImage: "hand.tap.fill")
+                            Label("Execute Work (+\(fmt(engine.tapPower * engine.efficiency)))", systemImage: "hand.tap.fill")
                                 .font(.headline)
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 16)
+                                .padding(.vertical, 14)
                         }
                         .buttonStyle(.borderedProminent)
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("Stamina / Efficiency")
-                                Spacer()
-                                Text("\(Int(engine.efficiency * 100))%")
-                            }
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-
-                            ProgressView(value: engine.efficiency)
-                                .tint(engine.efficiency > 0.5 ? .blue : .orange)
+                        HStack {
+                            Text("Efficiency")
+                            Spacer()
+                            Text("\(Int(engine.efficiency * 100))%")
                         }
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        ProgressView(value: engine.efficiency)
+                            .tint(engine.efficiency > 0.5 ? .blue : .orange)
                     }
                     .padding()
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+
+                    // Credit Line / Bank Loans
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Label("Corporate Credit Line", systemImage: "banknote.fill")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("Avail: \(fmt(engine.availableCredit))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 8) {
+                            Button("Borrow $1k") { engine.drawLoan(amount: 1_000) }
+                                .buttonStyle(.bordered)
+                                .disabled(engine.availableCredit < 1_000)
+                            Button("Borrow $10k") { engine.drawLoan(amount: 10_000) }
+                                .buttonStyle(.bordered)
+                                .disabled(engine.availableCredit < 10_000)
+                            if engine.loanPrincipal > 0 {
+                                Button("Repay $1k") { engine.repayLoan(amount: 1_000) }
+                                    .buttonStyle(.bordered)
+                                    .tint(.green)
+                            }
+                        }
+                        .font(.caption)
+                    }
+                    .padding()
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+
+                    // Quarterly P&L Ledger
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Q\(engine.ledger.quarterNumber) LIVE P&L STATEMENT")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                        LabeledContent("Gross Revenue", value: fmt(engine.ledger.quarterlyRevenue))
+                        LabeledContent("Operating Upkeep", value: "-\(fmt(engine.ledger.quarterlyUpkeep))")
+                        LabeledContent("Debt Interest", value: "-\(fmt(engine.ledger.quarterlyInterest))")
+                        LabeledContent("Est. Tax (21%)", value: "-\(fmt(engine.ledger.estimatedTaxDue))")
+                        Divider()
+                        LabeledContent("Net Profit", value: fmtSigned(engine.ledger.netIncome))
+                            .font(.subheadline.bold())
+                            .foregroundStyle(engine.ledger.netIncome >= 0 ? .green : .red)
+                    }
+                    .font(.caption.monospacedDigit())
+                    .padding()
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
                 .padding()
             }
@@ -126,9 +187,18 @@ struct HQTabView: View {
             }
         }
     }
+
+    private func macroColor(_ phase: MacroPhase) -> Color {
+        switch phase {
+        case .boom: return .green
+        case .stagnation: return .blue
+        case .recession: return .orange
+        case .hyperinflation: return .red
+        }
+    }
 }
 
-// MARK: - Tab 2: Businesses (with Upkeep)
+// MARK: - Tab 2: Businesses
 struct BusinessesTabView: View {
     @EnvironmentObject private var engine: TycoonEngine
 
@@ -144,21 +214,20 @@ struct BusinessesTabView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(biz.name) (\(biz.owned))")
                             .font(.headline)
-                        Text("+\(fmt(biz.baseIncomePerSec))/s  •  Upkeep -\(fmt(biz.baseUpkeepPerSec))/s")
+                        Text("+\(fmt(biz.baseIncomePerSec))/s • Upkeep -\(fmt(biz.baseUpkeepPerSec))/s")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
 
                     Spacer()
 
-                    Button {
+                    Button(fmt(biz.currentCost)) {
                         engine.buyBusiness(id: biz.id)
-                    } label: {
-                        Text(fmt(biz.currentCost))
-                            .font(.subheadline.weight(.semibold))
-                            .monospacedDigit()
                     }
                     .buttonStyle(.bordered)
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .disabled(engine.balance < biz.currentCost)
                 }
                 .padding(.vertical, 4)
             }
@@ -167,7 +236,7 @@ struct BusinessesTabView: View {
     }
 }
 
-// MARK: - Tab 3: Stocks & Crypto Markets
+// MARK: - Tab 3: Markets
 struct MarketsTabView: View {
     @EnvironmentObject private var engine: TycoonEngine
 
@@ -179,7 +248,7 @@ struct MarketsTabView: View {
                         VStack(alignment: .leading) {
                             Text("\(asset.ticker) • \(asset.name)")
                                 .font(.headline)
-                            Text(asset.isCrypto ? "Crypto (High Volatility)" : "Equity")
+                            Text(asset.isCrypto ? "Crypto (High Vol)" : "Equity")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -202,11 +271,9 @@ struct MarketsTabView: View {
                         Button("Buy $500") { engine.buyMarketAsset(id: asset.id, dollarAmount: 500) }
                             .buttonStyle(.bordered)
                             .disabled(engine.balance < 500)
-
                         Button("Buy $5k") { engine.buyMarketAsset(id: asset.id, dollarAmount: 5_000) }
                             .buttonStyle(.bordered)
                             .disabled(engine.balance < 5_000)
-
                         if asset.sharesOwned > 0 {
                             Button("Sell All", role: .destructive) { engine.sellAllMarketAsset(id: asset.id) }
                                 .buttonStyle(.bordered)
@@ -221,7 +288,7 @@ struct MarketsTabView: View {
     }
 }
 
-// MARK: - Tab 4: Vault & Luxury Assets
+// MARK: - Tab 4: Vault
 struct VaultTabView: View {
     @EnvironmentObject private var engine: TycoonEngine
 
@@ -235,25 +302,18 @@ struct VaultTabView: View {
                         .foregroundStyle(item.owned ? .yellow : .secondary)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.name)
-                            .font(.headline)
-                        Text(item.category)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Text(item.name).font(.headline)
+                        Text(item.category).font(.caption).foregroundStyle(.secondary)
                     }
 
                     Spacer()
 
                     if item.owned {
-                        Text("OWNED")
-                            .font(.caption.bold())
-                            .foregroundStyle(.green)
+                        Text("OWNED").font(.caption.bold()).foregroundStyle(.green)
                     } else {
-                        Button(fmt(item.cost)) {
-                            engine.buyLuxuryAsset(id: item.id)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(engine.balance < item.cost)
+                        Button(fmt(item.cost)) { engine.buyLuxuryAsset(id: item.id) }
+                            .buttonStyle(.bordered)
+                            .disabled(engine.balance < item.cost)
                     }
                 }
                 .padding(.vertical, 4)
@@ -263,7 +323,7 @@ struct VaultTabView: View {
     }
 }
 
-// MARK: - Formatting Helpers
+// MARK: - Formatting
 func fmt(_ value: Double) -> String {
     let f = NumberFormatter()
     f.numberStyle = .currency
@@ -273,5 +333,5 @@ func fmt(_ value: Double) -> String {
 }
 
 func fmtSigned(_ value: Double) -> String {
-    return value >= 0 ? "+\(fmt(value))" : fmt(value)
+    value >= 0 ? "+\(fmt(value))" : fmt(value)
 }

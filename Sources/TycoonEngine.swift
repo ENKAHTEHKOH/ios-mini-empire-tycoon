@@ -3,21 +3,26 @@ import Combine
 
 @MainActor
 final class TycoonEngine: ObservableObject {
-    @Published var balance: Double = 100
+    @Published var balance: Double = 250
+    @Published var loanPrincipal: Double = 0
     @Published var tapPower: Double = 10
-    @Published var efficiency: Double = 1.0 // 0.2 to 1.0 (click fatigue)
+    @Published var efficiency: Double = 1.0
     @Published var offlineEarningsBanner: Double = 0
-    @Published var marketEventText: String = "Stable Economy"
-    @Published var marketEventMultiplier: Double = 1.0
     @Published var isBankrupt: Bool = false
 
+    @Published var macroPhase: MacroPhase = .stagnation
+    @Published var ledger: FinancialLedger = FinancialLedger()
+    @Published var newsFeed: [NewsItem] = [
+        NewsItem(headline: "Markets open steady. Corporate credit lines active.")
+    ]
+
     @Published var businesses: [Business] = [
-        Business(id: "coffee", name: "Coffee Cart", icon: "cup.and.saucer.fill", baseCost: 25, baseIncomePerSec: 3.0, baseUpkeepPerSec: 0.8, costMultiplier: 1.24),
-        Business(id: "laundromat", name: "Laundromat", icon: "washer.fill", baseCost: 250, baseIncomePerSec: 22, baseUpkeepPerSec: 6.5, costMultiplier: 1.27),
-        Business(id: "dealership", name: "Car Dealership", icon: "car.fill", baseCost: 2_000, baseIncomePerSec: 160, baseUpkeepPerSec: 52, costMultiplier: 1.30),
-        Business(id: "bank", name: "Micro Bank", icon: "building.columns.fill", baseCost: 18_000, baseIncomePerSec: 1_250, baseUpkeepPerSec: 420, costMultiplier: 1.33),
-        Business(id: "airline", name: "Regional Airline", icon: "airplane", baseCost: 150_000, baseIncomePerSec: 9_800, baseUpkeepPerSec: 3_600, costMultiplier: 1.35),
-        Business(id: "holding", name: "Holding Company", icon: "globe.americas.fill", baseCost: 1_200_000, baseIncomePerSec: 75_000, baseUpkeepPerSec: 28_000, costMultiplier: 1.38)
+        Business(id: "coffee", name: "Coffee Cart", icon: "cup.and.saucer.fill", baseCost: 25, baseIncomePerSec: 3.5, baseUpkeepPerSec: 0.9, costMultiplier: 1.24),
+        Business(id: "laundromat", name: "Laundromat", icon: "washer.fill", baseCost: 250, baseIncomePerSec: 25, baseUpkeepPerSec: 7.0, costMultiplier: 1.27),
+        Business(id: "dealership", name: "Car Dealership", icon: "car.fill", baseCost: 2_000, baseIncomePerSec: 175, baseUpkeepPerSec: 55, costMultiplier: 1.30),
+        Business(id: "bank", name: "Micro Bank", icon: "building.columns.fill", baseCost: 18_000, baseIncomePerSec: 1_350, baseUpkeepPerSec: 440, costMultiplier: 1.33),
+        Business(id: "airline", name: "Regional Airline", icon: "airplane", baseCost: 150_000, baseIncomePerSec: 10_500, baseUpkeepPerSec: 3_800, costMultiplier: 1.35),
+        Business(id: "holding", name: "Holding Company", icon: "globe.americas.fill", baseCost: 1_200_000, baseIncomePerSec: 82_000, baseUpkeepPerSec: 29_000, costMultiplier: 1.38)
     ]
 
     @Published var marketAssets: [MarketAsset] = [
@@ -36,22 +41,27 @@ final class TycoonEngine: ObservableObject {
         LuxuryAsset(id: "island1", name: "Private Island", category: "Endgame", icon: "sun.horizon.fill", cost: 25_000_000)
     ]
 
-    private let saveKey = "mini_empire_tycoon_v2_save"
+    private let saveKey = "mini_empire_tycoon_p1_save"
     private var lastTick: Date = Date()
-    private var marketTickCounter: Int = 0
+    private var tickCount: Int = 0
     private var loopCancellable: AnyCancellable?
 
     // MARK: - Computed Financials
     var grossIncomePerSec: Double {
-        businesses.reduce(0) { $0 + $1.grossIncomePerSec } * marketEventMultiplier
+        businesses.reduce(0) { $0 + $1.grossIncomePerSec } * macroPhase.demandMultiplier
     }
 
     var totalUpkeepPerSec: Double {
-        businesses.reduce(0) { $0 + $1.upkeepPerSec }
+        businesses.reduce(0) { $0 + $1.upkeepPerSec } * macroPhase.upkeepMultiplier
+    }
+
+    /// Scaled game-time loan interest per second (APR mapped to rapid sim time)
+    var loanInterestPerSec: Double {
+        loanPrincipal * (macroPhase.baseLoanRateAPR / 120.0)
     }
 
     var netIncomePerSec: Double {
-        grossIncomePerSec - totalUpkeepPerSec
+        grossIncomePerSec - totalUpkeepPerSec - loanInterestPerSec
     }
 
     var portfolioValue: Double {
@@ -62,12 +72,29 @@ final class TycoonEngine: ObservableObject {
         luxuryAssets.filter(\.owned).reduce(0) { $0 + $1.cost }
     }
 
-    var netWorth: Double {
-        balance + portfolioValue + luxuryValue
+    var totalAssets: Double {
+        max(0, balance) + portfolioValue + luxuryValue
     }
 
-    var debtInterestPerSec: Double {
-        balance < 0 ? abs(balance) * 0.005 : 0
+    var equity: Double {
+        totalAssets - loanPrincipal
+    }
+
+    var netWorth: Double {
+        balance + portfolioValue + luxuryValue - loanPrincipal
+    }
+
+    var debtToEquityRatio: Double {
+        guard equity > 0 else { return loanPrincipal > 0 ? 99.9 : 0 }
+        return loanPrincipal / equity
+    }
+
+    var maxCreditLine: Double {
+        max(5_000, totalAssets * 1.5)
+    }
+
+    var availableCredit: Double {
+        max(0, maxCreditLine - loanPrincipal)
     }
 
     init() {
@@ -79,22 +106,47 @@ final class TycoonEngine: ObservableObject {
     func tapToEarn() {
         let earned = tapPower * efficiency
         balance += earned
-        // Fatigue decay on rapid tapping
+        ledger.quarterlyRevenue += earned
         efficiency = max(0.20, efficiency - 0.06)
         Haptics.light()
+        saveState()
+    }
+
+    func drawLoan(amount: Double) {
+        guard amount > 0, amount <= availableCredit else {
+            Haptics.error()
+            return
+        }
+        loanPrincipal += amount
+        balance += amount
+        postNews("Drew \(fmt(amount)) credit line at \(Int(macroPhase.baseLoanRateAPR * 100))% APR.")
+        Haptics.medium()
+        saveState()
+    }
+
+    func repayLoan(amount: Double) {
+        let pay = min(amount, loanPrincipal, max(0, balance))
+        guard pay > 0 else {
+            Haptics.error()
+            return
+        }
+        loanPrincipal -= pay
+        balance -= pay
+        postNews("Repaid \(fmt(pay)) of corporate debt.")
+        Haptics.success()
         saveState()
     }
 
     func buyBusiness(id: String) {
         guard let i = businesses.firstIndex(where: { $0.id == id }) else { return }
         let cost = businesses[i].currentCost
-        // Allow slight over-leverage up to -10% of net worth to demonstrate debt risk
-        guard balance >= cost || (balance - cost) > -(max(500, netWorth * 0.1)) else {
+        guard balance >= cost else {
             Haptics.error()
             return
         }
         balance -= cost
         businesses[i].owned += 1
+        postNews("Acquired \(businesses[i].name) #\(businesses[i].owned).")
         Haptics.success()
         saveState()
     }
@@ -107,11 +159,10 @@ final class TycoonEngine: ObservableObject {
         }
         let price = marketAssets[i].price
         let sharesBought = dollarAmount / price
-        let oldShares = marketAssets[i].sharesOwned
-        let oldTotalCost = oldShares * marketAssets[i].averageCost
+        let oldCost = marketAssets[i].sharesOwned * marketAssets[i].averageCost
 
         marketAssets[i].sharesOwned += sharesBought
-        marketAssets[i].averageCost = (oldTotalCost + dollarAmount) / marketAssets[i].sharesOwned
+        marketAssets[i].averageCost = (oldCost + dollarAmount) / marketAssets[i].sharesOwned
         balance -= dollarAmount
         Haptics.success()
         saveState()
@@ -120,9 +171,13 @@ final class TycoonEngine: ObservableObject {
     func sellAllMarketAsset(id: String) {
         guard let i = marketAssets.firstIndex(where: { $0.id == id }),
               marketAssets[i].sharesOwned > 0 else { return }
-        balance += marketAssets[i].positionValue
+        let proceeds = marketAssets[i].positionValue
+        let profit = marketAssets[i].unrealizedPnL
+        balance += proceeds
+        if profit > 0 { ledger.quarterlyRevenue += profit }
         marketAssets[i].sharesOwned = 0
         marketAssets[i].averageCost = 0
+        postNews("Sold \(marketAssets[i].ticker) for \(fmt(proceeds)) (P&L: \(fmtSigned(profit))).")
         Haptics.medium()
         saveState()
     }
@@ -136,6 +191,7 @@ final class TycoonEngine: ObservableObject {
         }
         balance -= luxuryAssets[i].cost
         luxuryAssets[i].owned = true
+        postNews("Vault acquired: \(luxuryAssets[i].name)!")
         Haptics.success()
         saveState()
     }
@@ -155,31 +211,46 @@ final class TycoonEngine: ObservableObject {
                 self.lastTick = now
                 guard delta > 0 else { return }
 
-                // 1. Cashflow + Debt Interest
-                let netFlow = self.netIncomePerSec - self.debtInterestPerSec
-                self.balance += netFlow * delta
-                self.isBankrupt = self.balance < -5_000
+                // 1. Apply Double-Entry Cashflow
+                let rev = self.grossIncomePerSec * delta
+                let upk = self.totalUpkeepPerSec * delta
+                let interest = self.loanInterestPerSec * delta
 
-                // 2. Recover Click Efficiency over time
+                self.ledger.quarterlyRevenue += rev
+                self.ledger.quarterlyUpkeep += upk
+                self.ledger.quarterlyInterest += interest
+                self.balance += (rev - upk - interest)
+                self.isBankrupt = self.netWorth < -5_000
+
+                // 2. Recover Click Efficiency
                 if self.efficiency < 1.0 {
                     self.efficiency = min(1.0, self.efficiency + 0.08 * delta)
                 }
 
-                // 3. Tick Financial Markets every ~2 seconds (8 ticks of 0.25s)
-                self.marketTickCounter += 1
-                if self.marketTickCounter >= 8 {
-                    self.marketTickCounter = 0
+                // 3. Periodic System Ticks
+                self.tickCount += 1
+
+                // Every 2s (8 ticks): Market random walk
+                if self.tickCount % 8 == 0 {
                     self.tickMarkets()
-                    if Int.random(in: 1...25) == 1 {
-                        self.triggerRandomMacroEvent()
-                    }
+                }
+
+                // Every 60s (240 ticks): Quarterly Tax Filing
+                if self.tickCount % 240 == 0 {
+                    self.settleQuarterAndTax()
+                }
+
+                // Every 90s (360 ticks): Possible Macro Phase shift
+                if self.tickCount % 360 == 0 {
+                    self.shiftMacroCycle()
                 }
             }
     }
 
     private func tickMarkets() {
+        let volMult = macroPhase.volatilityMultiplier
         for i in marketAssets.indices {
-            let vol = marketAssets[i].volatility
+            let vol = marketAssets[i].volatility * volMult
             let pctChange = Double.random(in: -vol...vol)
             let newPrice = max(1.0, marketAssets[i].price * (1.0 + pctChange))
             marketAssets[i].price = newPrice
@@ -190,17 +261,30 @@ final class TycoonEngine: ObservableObject {
         }
     }
 
-    private func triggerRandomMacroEvent() {
-        let events: [(String, Double)] = [
-            ("Bull Run (+35% Rev)", 1.35),
-            ("Consumer Boom (+20% Rev)", 1.20),
-            ("Stable Economy", 1.0),
-            ("Supply Chain Crunch (-20% Rev)", 0.80),
-            ("Recession Alert (-35% Rev)", 0.65)
-        ]
-        if let picked = events.randomElement() {
-            marketEventText = picked.0
-            marketEventMultiplier = picked.1
+    private func settleQuarterAndTax() {
+        let tax = ledger.estimatedTaxDue
+        balance -= tax
+        let q = ledger.quarterNumber
+        ledger.resetForNextQuarter(taxPaid: tax)
+        if tax > 0 {
+            postNews("Q\(q) Closed: Paid \(fmt(tax)) corporate tax (21%).")
+        } else {
+            postNews("Q\(q) Closed: No tax due (net operating loss).")
+        }
+        saveState()
+    }
+
+    private func shiftMacroCycle() {
+        let next = MacroPhase.allCases.filter { $0 != macroPhase }.randomElement() ?? .stagnation
+        macroPhase = next
+        postNews("MACRO SHIFT: Economy entered \(next.rawValue) (\(next.summary))")
+        saveState()
+    }
+
+    private func postNews(_ headline: String) {
+        newsFeed.insert(NewsItem(headline: headline), at: 0)
+        if newsFeed.count > 8 {
+            newsFeed.removeLast()
         }
     }
 
@@ -208,14 +292,16 @@ final class TycoonEngine: ObservableObject {
     func saveState() {
         let state = SaveState(
             balance: balance,
+            loanPrincipal: loanPrincipal,
             tapPower: tapPower,
             efficiency: efficiency,
+            macroPhase: macroPhase,
+            ledger: ledger,
+            newsFeed: newsFeed,
             businesses: businesses,
             marketAssets: marketAssets,
             luxuryAssets: luxuryAssets,
-            lastSavedAt: Date(),
-            marketEventText: marketEventText,
-            marketEventMultiplier: marketEventMultiplier
+            lastSavedAt: Date()
         )
         if let data = try? JSONEncoder().encode(state) {
             UserDefaults.standard.set(data, forKey: saveKey)
@@ -226,17 +312,20 @@ final class TycoonEngine: ObservableObject {
         guard let data = UserDefaults.standard.data(forKey: saveKey),
               let state = try? JSONDecoder().decode(SaveState.self, from: data) else { return }
         balance = state.balance
+        loanPrincipal = state.loanPrincipal
         tapPower = state.tapPower
         efficiency = state.efficiency
+        macroPhase = state.macroPhase
+        ledger = state.ledger
+        newsFeed = state.newsFeed
         businesses = state.businesses
         marketAssets = state.marketAssets
         luxuryAssets = state.luxuryAssets
-        marketEventText = state.marketEventText
-        marketEventMultiplier = state.marketEventMultiplier
 
         let elapsed = Date().timeIntervalSince(state.lastSavedAt)
-        if elapsed > 3 && (netIncomePerSec != 0) {
-            let earned = netIncomePerSec * min(elapsed, 86_400) // Cap at 24h
+        if elapsed > 3 && netIncomePerSec != 0 {
+            let capped = min(elapsed, 86_400)
+            let earned = netIncomePerSec * capped
             balance += earned
             offlineEarningsBanner = earned
         }
@@ -244,12 +333,14 @@ final class TycoonEngine: ObservableObject {
 
     func resetGame() {
         UserDefaults.standard.removeObject(forKey: saveKey)
-        balance = 100
+        balance = 250
+        loanPrincipal = 0
         tapPower = 10
         efficiency = 1.0
+        macroPhase = .stagnation
+        ledger = FinancialLedger()
+        newsFeed = [NewsItem(headline: "Empire reset. Markets open steady.")]
         offlineEarningsBanner = 0
-        marketEventText = "Stable Economy"
-        marketEventMultiplier = 1.0
         isBankrupt = false
         for i in businesses.indices { businesses[i].owned = 0 }
         for i in marketAssets.indices {
